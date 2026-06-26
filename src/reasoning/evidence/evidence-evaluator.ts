@@ -28,6 +28,13 @@ export function evaluateEvidence(caseType: CaseType, match: MatchResult): Eviden
   // contradicting a "money is gone / not returned" narrative.
   if (match.matched.status === 'reversed') return 'inconsistent';
 
+  // A duplicate claim is only corroborated when an actual duplicate cluster was
+  // matched. If we only matched a single transaction by amount (no cluster), the
+  // alleged double charge is unverified → insufficient_data, not consistent.
+  if (caseType === 'duplicate_payment' && match.duplicateCluster == null) {
+    return 'insufficient_data';
+  }
+
   // A transaction was matched and its attributes corroborate the complaint.
   return 'consistent';
 }

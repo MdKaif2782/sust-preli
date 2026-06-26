@@ -9,6 +9,7 @@ import {
   CREDENTIAL_TERMS,
   PHISHING_CONTEXT_TERMS,
   PHISHING_REQUEST_TERMS,
+  ACCOUNT_TAKEOVER_TERMS,
   WRONG_TRANSFER_STRONG_TERMS,
   REFUND_TERMS,
   AGENT_TERMS,
@@ -48,12 +49,14 @@ function isPhishing(s: Signals): boolean {
   const scam = hasAny(t, SCAM_TERMS);
   const blockThreat = hasAny(t, BLOCK_THREAT_TERMS);
 
-  // Someone is asking the customer for credentials, or an impersonation/scam over a channel.
+  // Someone is asking the customer for credentials, or an impersonation/scam over
+  // a channel, or a reported account takeover / unauthorized access.
   return (
     (credential && (context || request)) ||
     (impersonation && channel) ||
     (scam && channel) ||
-    (blockThreat && (credential || request))
+    (blockThreat && (credential || request)) ||
+    hasAny(t, ACCOUNT_TAKEOVER_TERMS)
   );
 }
 

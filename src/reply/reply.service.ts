@@ -54,7 +54,10 @@ export class ReplyService {
       amount: d.match.matched?.amount ?? d.signals.amounts[0] ?? null,
       counterparty: d.match.matched?.counterparty ?? null,
       status: d.match.matched?.status ?? null,
-      ambiguous: d.match.ambiguous || d.relevantTransactionId === null,
+      // True ONLY when several transactions plausibly matched — not for empty/
+      // vague history (where no candidate exists). Keeps "we see multiple
+      // transactions" phrasing honest.
+      ambiguous: d.match.ambiguous,
       duplicateIds,
       sameCounterpartyTransferCount: d.match.sameCounterpartyTransferCount,
     };
@@ -73,7 +76,9 @@ export class ReplyService {
         if (ctx.txnId) {
           return `Customer reports sending ${a} via ${ctx.txnId} to ${cp(ctx.counterparty)}, which they now believe was the wrong recipient.`;
         }
-        return `Customer reports a transfer of ${a} that the intended recipient did not receive, but multiple transactions plausibly match; the specific transaction cannot be determined without more detail.`;
+        return ctx.ambiguous
+          ? `Customer reports a transfer of ${a} that the intended recipient did not receive, but multiple transactions plausibly match; the specific transaction cannot be determined without more detail.`
+          : `Customer reports a transfer of ${a} that the intended recipient did not receive, but no matching transaction could be identified from the available history.`;
       case 'payment_failed':
         return `Customer attempted a ${a} payment (${txn(ctx.txnId)}) which failed but reports the balance was deducted. Requires payments operations investigation.`;
       case 'duplicate_payment': {

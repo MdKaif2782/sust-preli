@@ -12,7 +12,9 @@ import { TRANSACTION_TYPES } from '../../common/constants/taxonomy';
 import type { Signals } from '../types';
 import { TYPE_HINT_KEYWORDS, DUPLICATE_TERMS, hasAny } from '../classification/keyword-dictionary';
 
-const TXN_ID_RE = /\btxn-[a-z0-9]+\b/g;
+// Allow multi-segment ids (TXN-ABC-12, TXN-2026-001); the word boundary still
+// terminates the match at trailing punctuation/space.
+const TXN_ID_RE = /\btxn-[a-z0-9]+(?:-[a-z0-9]+)*\b/g;
 
 export function extractSignals(rawComplaint: string): Signals {
   const text = normalize(rawComplaint);

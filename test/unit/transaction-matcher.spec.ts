@@ -58,6 +58,47 @@ describe('transaction-matcher', () => {
     expect(r.note).toBe('explicit_txn_id');
   });
 
+  it('recognises an explicit multi-segment txn id (hyphenated suffix)', () => {
+    const r = run('please check TXN-ABC-12', [
+      txn({ transaction_id: 'TXN-ABC-12', amount: 99 }),
+      txn({ transaction_id: 'TXN-ZZ', amount: 99 }),
+    ]);
+    expect(r.transactionId).toBe('TXN-ABC-12');
+    expect(r.note).toBe('explicit_txn_id');
+  });
+
+  it('does NOT pick a coincidental cluster when the stated amount points elsewhere', () => {
+    const r = run('charged twice, I paid 900', [
+      txn({ transaction_id: 'TXN-A1', amount: 500, type: 'payment', counterparty: 'BILLER-A', timestamp: '2026-04-14T08:00:00Z' }),
+      txn({ transaction_id: 'TXN-A2', amount: 500, type: 'payment', counterparty: 'BILLER-A', timestamp: '2026-04-14T08:00:30Z' }),
+      txn({ transaction_id: 'TXN-B1', amount: 900, type: 'payment', counterparty: 'BILLER-B', timestamp: '2026-04-14T09:00:00Z' }),
+    ]);
+    expect(r.transactionId).toBe('TXN-B1'); // the amount the customer named, not the 500 cluster
+    expect(r.note).not.toBe('duplicate_cluster');
+  });
+
+  it('selects the cluster the complaint amount identifies among multiple clusters', () => {
+    const r = run('charged twice 900', [
+      txn({ transaction_id: 'TXN-A1', amount: 500, type: 'payment', counterparty: 'BILLER-A', timestamp: '2026-04-14T08:00:00Z' }),
+      txn({ transaction_id: 'TXN-A2', amount: 500, type: 'payment', counterparty: 'BILLER-A', timestamp: '2026-04-14T08:00:30Z' }),
+      txn({ transaction_id: 'TXN-B1', amount: 900, type: 'payment', counterparty: 'BILLER-B', timestamp: '2026-04-14T09:00:00Z' }),
+      txn({ transaction_id: 'TXN-B2', amount: 900, type: 'payment', counterparty: 'BILLER-B', timestamp: '2026-04-14T09:00:30Z' }),
+    ]);
+    expect(r.transactionId).toBe('TXN-B2'); // later txn of the 900 cluster
+    expect(r.note).toBe('duplicate_cluster');
+  });
+
+  it('returns null when a duplicate is alleged but maps to multiple clusters with no disambiguator', () => {
+    const r = run('I was charged twice', [
+      txn({ transaction_id: 'TXN-A1', amount: 500, type: 'payment', counterparty: 'BILLER-A', timestamp: '2026-04-14T08:00:00Z' }),
+      txn({ transaction_id: 'TXN-A2', amount: 500, type: 'payment', counterparty: 'BILLER-A', timestamp: '2026-04-14T08:00:30Z' }),
+      txn({ transaction_id: 'TXN-B1', amount: 900, type: 'payment', counterparty: 'BILLER-B', timestamp: '2026-04-14T09:00:00Z' }),
+      txn({ transaction_id: 'TXN-B2', amount: 900, type: 'payment', counterparty: 'BILLER-B', timestamp: '2026-04-14T09:00:30Z' }),
+    ]);
+    expect(r.transactionId).toBeNull();
+    expect(r.ambiguous).toBe(true);
+  });
+
   it('counts prior transfers to the same counterparty (established recipient)', () => {
     const r = run('I sent 2000 to the wrong person by mistake', [
       txn({ transaction_id: 'TXN-A', amount: 2000, counterparty: '+8801812345678' }),

@@ -51,6 +51,15 @@ describe('case-classifier — priority order & bilingual rules', () => {
     );
   });
 
+  it('routes a reported account takeover to the fraud bucket', () => {
+    expect(
+      classify('My account was hacked and someone logged into my account and took my money'),
+    ).toBe('phishing_or_social_engineering');
+    expect(classify('There is an unauthorized transaction I did not make')).toBe(
+      'phishing_or_social_engineering',
+    );
+  });
+
   it('falls back to other for a vague complaint', () => {
     expect(classify('Something is wrong with my money, please check')).toBe('other');
   });

@@ -24,19 +24,29 @@ export function buildCustomerReplyEn(ctx: ReplyContext): string {
       if (ctx.txnId) {
         return `We have noted your concern about transaction ${ctx.txnId}. ${cred} Our ${team} will review the case carefully and contact you ${P.officialChannels}.`;
       }
-      return `${P.thanks} We see multiple transactions${amountPhrase(ctx.amount)} that could match. Could you share the recipient's number so we can identify the right transaction? ${cred}`;
+      return ctx.ambiguous
+        ? `${P.thanks} We see multiple transactions${amountPhrase(ctx.amount)} that could match. Could you share the recipient's number so we can identify the right transaction? ${cred}`
+        : `${P.thanks} To look into this, could you share the recipient's number and the amount${ctx.amount != null ? '' : ' involved'} so we can identify the right transaction? ${cred}`;
 
     case 'payment_failed':
-      return `We have noted that transaction ${ctx.txnId} may have caused an unexpected balance deduction. Our ${team} will review the case and ${P.safeFinancialOutcome}. ${cred}`;
+      return ctx.txnId
+        ? `We have noted that transaction ${ctx.txnId} may have caused an unexpected balance deduction. Our ${team} will review the case and ${P.safeFinancialOutcome}. ${cred}`
+        : `We have noted your reported failed payment that may have caused an unexpected balance deduction. Our ${team} will review the case and ${P.safeFinancialOutcome}. ${cred}`;
 
     case 'duplicate_payment':
-      return `We have noted the possible duplicate payment for transaction ${ctx.txnId}. Our ${team} will verify with the biller and ${P.safeFinancialOutcome}. ${cred}`;
+      return ctx.txnId
+        ? `We have noted the possible duplicate payment for transaction ${ctx.txnId}. Our ${team} will verify with the biller and ${P.safeFinancialOutcome}. ${cred}`
+        : `We have noted your reported duplicate payment. Our ${team} will verify with the biller and ${P.safeFinancialOutcome}. ${cred}`;
 
     case 'agent_cash_in_issue':
-      return `We have noted your concern about transaction ${ctx.txnId}. Our ${team} will verify it promptly and update you ${P.officialChannels}. ${cred}`;
+      return ctx.txnId
+        ? `We have noted your concern about transaction ${ctx.txnId}. Our ${team} will verify it promptly and update you ${P.officialChannels}. ${cred}`
+        : `We have noted your concern about the reported agent cash-in. Our ${team} will verify it promptly and update you ${P.officialChannels}. ${cred}`;
 
     case 'merchant_settlement_delay': {
-      const base = `We have noted your concern about settlement ${ctx.txnId}. Our ${team} will check the batch status and update you on the expected settlement time ${P.officialChannels}.`;
+      const base = ctx.txnId
+        ? `We have noted your concern about settlement ${ctx.txnId}. Our ${team} will check the batch status and update you on the expected settlement time ${P.officialChannels}.`
+        : `We have noted your concern about the reported settlement delay. Our ${team} will check the batch status and update you on the expected settlement time ${P.officialChannels}.`;
       // B2B settlement context: the PIN/OTP warning may be omitted (Sample 09).
       return ctx.userType === 'merchant' ? base : `${base} ${cred}`;
     }

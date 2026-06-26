@@ -56,6 +56,21 @@ export const PHISHING_REQUEST_TERMS = [
   'provide', 'চাইছে', 'চেয়েছে', 'শেয়ার', 'দিতে বলছে', 'চাইল',
 ];
 
+/**
+ * Account-takeover / unauthorized-access terms. These are strong fraud signals
+ * and route to phishing_or_social_engineering (the fraud bucket → fraud_risk,
+ * critical) — the safe direction for a compromised-account report.
+ */
+export const ACCOUNT_TAKEOVER_TERMS = [
+  'hacked', 'account hacked', 'got hacked', 'compromised', 'someone accessed',
+  'logged into my account', 'logged in to my account', 'took over my account',
+  'account takeover', 'unauthorized access', 'unauthorised access',
+  'unauthorized login', 'unauthorised login', 'unauthorized transaction',
+  'unauthorised transaction', 'without my permission', 'i did not make this',
+  "i didn't make this", 'i did not authorize', 'i didn’t authorize',
+  'হ্যাক', 'হ্যাকড', 'অ্যাকাউন্ট হ্যাক', 'অননুমোদিত', 'আমি করিনি',
+];
+
 /** Duplicate / double-charge terms. */
 export const DUPLICATE_TERMS = [
   'twice', 'two times', '2 times', 'double', 'doubled', 'duplicate', 'duplicated',
