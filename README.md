@@ -16,6 +16,55 @@ transaction history, and returns a structured, safe, schema-exact decision:
 
 ---
 
+## Architecture
+
+```mermaid
+flowchart TB
+    Client(["Client / Test Harness"])
+
+    Client -->|"GET /health"| Health["Health Module<br/>liveness probe, no DB"]
+    Client -->|"POST /analyze-ticket"| Gate
+
+    subgraph API["NestJS API · Express"]
+        Gate["Validation and Guards<br/>DTO · body-size cap · error filters"]
+
+        subgraph Engine["1 · Decision Engine — deterministic, DB-free"]
+            Reason["Reasoning<br/>signals → match → verdict → classify → route"]
+            Reply["Reply Builder<br/>pre-vetted EN / BN templates"]
+            Reason --> Reply
+        end
+
+        LLM["3 · Optional AI Layer<br/>Gemini re-wording · falls back to rules"]
+
+        Safety["2 · Safety Filter — ALWAYS<br/>no PIN/OTP · no refund promise<br/>no 3rd-party link · injection guard"]
+
+        Gate --> Reason
+        Reply -->|"hybrid mode"| LLM
+        LLM --> Safety
+        Reply -.->|"rules mode (default)"| Safety
+    end
+
+    Safety ==>|"structured JSON response"| Client
+    Safety -.->|"fire-and-forget"| Persist
+
+    subgraph Audit["4 · Audit Log — best-effort, never blocks"]
+        Persist["Persistence<br/>Prisma client"]
+        DB[("PostgreSQL<br/>ticket_analysis<br/>append-only")]
+        Persist --> DB
+    end
+```
+
+> **Legend:** solid arrows = always-on request path · dashed arrows = optional / non-blocking · thick arrow = the response sent to the client.
+
+**Walk the boxes (left-to-right, top-to-bottom):**
+
+1. **Decision Engine** — extracts signals (amount, phone, `TXN-…` id), matches them against the transaction history (*never guesses* → `null` when unsure), then classifies case type, severity, and routing department. Builds the reply from pre-vetted EN/BN templates. **No database needed.**
+2. **Safety Filter (always runs)** — scrubs every text field so the reply never asks for a PIN/OTP, never promises a refund, and never points to a third party; a prompt-injection guard treats the complaint strictly as data.
+3. **Optional AI Layer** — in `hybrid` mode, Gemini *re-words* the three text fields for a more natural tone; the rule engine stays authoritative and is the fallback, so correctness never depends on the model.
+4. **Audit Log (best-effort)** — a fire-and-forget Prisma write to a single append-only Postgres table. It records the decision for traceability but **never blocks or fails the response** — the API runs fully even with the DB down (and is off by default).
+
+---
+
 ## Endpoints
 
 | Method | Path | Purpose |
