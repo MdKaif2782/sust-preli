@@ -1,20 +1,26 @@
 /**
  * AnalyzeService — the orchestrator (§1):
- *   reason (pure) → reply (templates) → safety (scrub) → build response
- *   → fire-and-forget audit write (never awaited, never fails the response).
+ *   reason (pure, authoritative) → reply (rules draft) → [optional LLM refine]
+ *   → safety (scrub, ALWAYS) → build response → fire-and-forget audit write.
  *
- * The HTTP response is fully computed and returned from synchronous, in-process
- * logic; the DB write happens after and cannot block or break it.
+ * "Both layers, 100% correct each time": the structured decision fields
+ * (case_type/verdict/severity/department/escalation/txn id) ALWAYS come from the
+ * deterministic rule engine — the LLM only re-words the three text fields, and
+ * whatever text is used (rules or LLM) is ALWAYS run through the safety filter.
+ * If the LLM is disabled or fails, we keep the rules text. The decision is never
+ * at the mercy of the model.
  */
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../config/configuration';
 import { ReasoningService } from '../reasoning/reasoning.service';
-import { ReplyService } from '../reply/reply.service';
+import { ReplyService, type ReplyTexts } from '../reply/reply.service';
 import { SafetyService } from '../safety/safety.service';
+import { LlmService } from '../llm/llm.service';
 import { AnalysisRepository } from '../persistence/analysis-repository';
 import { AnalyzeTicketRequestDto } from './dto/analyze-ticket-request.dto';
 import type { AnalyzeTicketResponseDto } from './dto/analyze-ticket-response.dto';
+import type { Decision } from '../reasoning/types';
 
 @Injectable()
 export class AnalyzeService {
@@ -24,25 +30,39 @@ export class AnalyzeService {
     private readonly reasoning: ReasoningService,
     private readonly reply: ReplyService,
     private readonly safety: SafetyService,
+    private readonly llm: LlmService,
     private readonly repository: AnalysisRepository,
     config: ConfigService<AppConfig, true>,
   ) {
     this.engineMode = config.get('engineMode', { infer: true });
   }
 
-  analyze(input: AnalyzeTicketRequestDto): AnalyzeTicketResponseDto {
+  async analyze(input: AnalyzeTicketRequestDto): Promise<AnalyzeTicketResponseDto> {
     const start = Date.now();
+    const complaint = input.complaint ?? '';
 
-    // [2] deterministic reasoning
+    // [2] deterministic reasoning — authoritative decision.
     const decision = this.reasoning.analyze(input);
 
-    // [3] reply generation from templates
-    const texts = this.reply.build(decision);
+    // [3] reply generation from templates (the safe baseline draft).
+    const rulesTexts = this.reply.build(decision);
 
-    // [4] safety filter on ALL text fields (always)
-    const { texts: safe, flags } = this.safety.apply(texts, decision, input.complaint ?? '');
+    // [3b] OPTIONAL LLM refinement of wording only. Never changes the decision;
+    //      null on disabled/timeout/error → keep the rules text.
+    let texts: ReplyTexts = rulesTexts;
+    let llmUsed = false;
+    if (this.llm.isEnabled()) {
+      const refined = await this.llm.refine(rulesTexts, this.decisionContext(decision), complaint);
+      if (refined) {
+        texts = refined;
+        llmUsed = true;
+      }
+    }
 
-    // [5] build schema-exact response
+    // [4] safety filter on ALL text fields, ALWAYS (rules or LLM text alike).
+    const { texts: safe, flags } = this.safety.apply(texts, decision, complaint);
+
+    // [5] schema-exact response — every decision field is from the rule engine.
     const response: AnalyzeTicketResponseDto = {
       ticket_id: decision.ticketId,
       relevant_transaction_id: decision.relevantTransactionId,
@@ -61,7 +81,7 @@ export class AnalyzeService {
     // [6] best-effort audit write — fire-and-forget, never awaited.
     this.repository.writeAnalysis({
       ticketId: decision.ticketId,
-      complaint: input.complaint ?? '',
+      complaint,
       language: input.language ?? decision.language,
       channel: input.channel ?? null,
       userType: input.user_type ?? decision.userType,
@@ -83,10 +103,23 @@ export class AnalyzeService {
 
       safetyFlags: flags,
       engineMode: this.engineMode,
-      llmUsed: false,
+      llmUsed,
       processingMs: Date.now() - start,
     });
 
     return response;
+  }
+
+  /** Compact, authoritative decision context handed to the LLM (read-only). */
+  private decisionContext(d: Decision): string {
+    return JSON.stringify({
+      case_type: d.caseType,
+      evidence_verdict: d.evidenceVerdict,
+      severity: d.severity,
+      department: d.department,
+      relevant_transaction_id: d.relevantTransactionId,
+      human_review_required: d.humanReviewRequired,
+      language: d.language,
+    });
   }
 }

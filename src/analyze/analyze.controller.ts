@@ -23,7 +23,7 @@ export class AnalyzeController {
 
   @Post('analyze-ticket')
   @HttpCode(200)
-  analyze(@Body() body: AnalyzeTicketRequestDto): AnalyzeTicketResponseDto {
+  async analyze(@Body() body: AnalyzeTicketRequestDto): Promise<AnalyzeTicketResponseDto> {
     if (isBlank(body.complaint)) {
       throw new UnprocessableEntityException({
         error: 'unprocessable_entity',

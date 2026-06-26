@@ -143,6 +143,39 @@ curl -s localhost:8000/health
 
 ---
 
+## 7b. Hybrid (Gemini) mode + local Postgres (no Docker)
+
+The exact local bring-up used for hybrid testing (Homebrew Postgres + Gemini):
+
+```bash
+# 1) Postgres matching DATABASE_URL (postgresql://queuestorm:queuestorm@localhost:5432/queuestorm)
+brew services start postgresql@17
+PSQL=/opt/homebrew/opt/postgresql@17/bin/psql
+$PSQL -h localhost -d postgres -c "CREATE ROLE queuestorm LOGIN PASSWORD 'queuestorm' CREATEDB;"
+$PSQL -h localhost -d postgres -c "CREATE DATABASE queuestorm OWNER queuestorm;"
+
+# 2) Create the audit table
+npx prisma migrate deploy
+
+# 3) Run in hybrid mode (reads .env: ENGINE_MODE=hybrid, LLM_PROVIDER=gemini, LLM_MODEL, LLM_API_KEY)
+npm run build && node dist/main.js
+```
+
+Behaviour: every `/analyze-ticket` call makes one `gemini-2.5-flash` request to
+refine wording; the rule engine remains authoritative and the safety filter runs on
+the result. If the key is missing/expired or **out of quota** (HTTP 401/403/429), the
+request logs a warning and falls back to the rules text — the response is still
+correct. Inspect `engine_mode` / `llm_used` per request:
+
+```bash
+psql "postgresql://queuestorm:queuestorm@localhost:5432/queuestorm" \
+  -c "SELECT ticket_id, case_type, engine_mode, llm_used, processing_ms FROM ticket_analysis ORDER BY created_at DESC LIMIT 5;"
+```
+
+> Note: a Gemini key only refines wording when its Google Cloud project has
+> GenerateContent quota. With `llm_used=false` (e.g. quota 0), outputs are identical
+> to `ENGINE_MODE=rules`. Use `ENGINE_MODE=rules` to skip the LLM round-trip entirely.
+
 ## 8. Deployment notes
 
 This is a long-running Nest server (+ optional Postgres) — deploy on a container/VM

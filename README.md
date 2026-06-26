@@ -58,9 +58,9 @@ See **[RUNBOOK.md](RUNBOOK.md)** for full copy-paste bring-up and troubleshootin
 
 ## AI / model approach & cost (MODELS)
 
-**No external model is used. The engine is a deterministic rule engine.** This is
-a deliberate, defensible choice for this task, which is explicitly solvable
-without an LLM:
+**Default = a deterministic rule engine; no external model.** This is the primary,
+recommended mode (`ENGINE_MODE=rules`) and is a deliberate, defensible choice for a
+task that is explicitly solvable without an LLM:
 
 - **Reliability:** zero external-API calls → no rate limits, timeouts, outages, or
   non-determinism. The same input always yields the same output.
@@ -70,14 +70,29 @@ without an LLM:
 - **Safety:** replies are built from pre-vetted templates and then passed through a
   deterministic output filter — no model can "forget" to be safe.
 
-**Optional hybrid layer (OFF by default).** An isolated `src/llm/` module exists for
-an optional `ENGINE_MODE=hybrid` mode. If ever enabled with a funded provider key,
-it would only *refine the wording* of an already-decided, already-safe response —
-never the decision, routing, or escalation — and its output would still pass through
-the same deterministic safety filter. It ships disabled and uncompiled into the
-request path; the rules engine is both the default and the fallback. Were a model
-enabled, the natural choice would be a small, fast Claude model (e.g. Claude Haiku)
-for low-latency, low-cost rephrasing only.
+**Optional hybrid layer — Google Gemini (`ENGINE_MODE=hybrid`).** An isolated
+`src/llm/` module implements a **Gemini** adapter (`LLM_PROVIDER=gemini`,
+`LLM_MODEL=gemini-2.5-flash`, via the `generativelanguage` REST API). It is wired as
+a **refinement layer only**:
+
+- The rule engine is **always authoritative** for the decision (case_type, verdict,
+  severity, department, escalation, transaction id) and is the **fallback**.
+- The LLM only **re-words** the three text fields (`agent_summary`,
+  `recommended_next_action`, `customer_reply`), with the complaint passed as
+  delimited, injection-defanged data.
+- **The deterministic safety filter runs on the LLM output too**, so an unsafe model
+  response (credential request, refund promise, third-party contact) is still
+  scrubbed. *(Proven in `test/unit/llm.service.spec.ts`.)*
+- On disabled / timeout / HTTP error / malformed output, `refine()` returns null and
+  the rules text is kept. **A bad/expired/quota-less key degrades silently to the
+  guaranteed-correct rules path** — `engine_mode` and `llm_used` are recorded in the
+  audit log for observability.
+
+This is why hybrid mode is **"both layers, 100% correct each time"**: you get the
+LLM's nicer wording when it works, and the rules engine's guaranteed-correct, safe
+output when it doesn't — never a wrong or unsafe decision. Cost is one small, fast
+`gemini-2.5-flash` call per request (text-only, ≤1 KB), bounded by `LLM_TIMEOUT_MS`.
+Set `ENGINE_MODE=rules` to disable it entirely for the lowest-latency, zero-cost path.
 
 ---
 

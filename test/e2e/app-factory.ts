@@ -10,7 +10,12 @@ import type { AppConfig } from '../../src/config/configuration';
  * filter), with persistence disabled so e2e runs need no database.
  */
 export async function createTestApp(): Promise<NestExpressApplication> {
+  // Keep e2e deterministic and OFFLINE: rules-only, no DB, no LLM network calls.
+  // (process.env set before ConfigModule loads takes precedence over .env.)
   process.env.PERSISTENCE_ENABLED = 'false';
+  process.env.ENGINE_MODE = 'rules';
+  process.env.LLM_PROVIDER = '';
+  process.env.LLM_API_KEY = '';
 
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],

@@ -1,12 +1,14 @@
 import { Module } from '@nestjs/common';
+import { SafetyModule } from '../safety/safety.module';
 import { LlmService } from './llm.service';
 
 /**
- * OPTIONAL LLM module — provided here for completeness but intentionally NOT
- * imported by AppModule. Wire it into AnalyzeModule only if you enable
- * ENGINE_MODE=hybrid with a funded key; the rules path ships self-contained.
+ * Optional LLM refinement module. Imports SafetyModule to reuse the
+ * InjectionGuard (the complaint is defanged before it reaches the model).
+ * Wired into AnalyzeModule; only active when ENGINE_MODE=hybrid with a key.
  */
 @Module({
+  imports: [SafetyModule],
   providers: [LlmService],
   exports: [LlmService],
 })
