@@ -1,229 +1,299 @@
 # QueueStorm Investigator
 
-A deterministic support-ticket analysis API for a mobile financial service. It
-ingests one customer complaint (English / Bangla / banglish) plus optional
-transaction history and returns a structured, safe, schema-exact decision:
-which transaction the complaint is about, whether the evidence supports the
-claim, the case type, severity, routing department, whether a human must review
-it, and a safe customer-facing reply.
+A deterministic support-ticket analysis API for a mobile financial service (bKash-style).
+It reads one customer complaint — **English, Bangla, or "banglish"** — plus optional
+transaction history, and returns a structured, safe, schema-exact decision:
 
-> **Stack:** NestJS (TypeScript) · PostgreSQL · Prisma · Express
-> **Endpoints:** `GET /health`, `POST /analyze-ticket` — no auth, no frontend.
+- which transaction the complaint is about (or `null` when it can't be sure),
+- whether the evidence supports the claim,
+- the case type, severity, and routing department,
+- whether a human must review it, and
+- a safe, language-matched reply for the customer.
+
+> **Stack:** NestJS (TypeScript) · Express · PostgreSQL · Prisma — API only, **no auth**, two endpoints.
+> **Live URL:** `https://ju-tetris-sust-fest.inovate.it.com`
+> **Engine:** deterministic rule engine (default) with an optional Google Gemini refinement layer.
 
 ---
 
-## TL;DR — run it
+## Endpoints
 
-**Docker (one command, with Postgres):**
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET`  | `/health` | Liveness probe → `{"status":"ok"}` (no DB, no auth, <10 ms). |
+| `POST` | `/analyze-ticket` | Analyze one ticket → structured JSON (see [API contract](#api-contract)). |
+
+**Try the live service right now:**
+
 ```bash
-docker compose up --build
-# → http://localhost:8000/health  →  {"status":"ok"}
+curl https://ju-tetris-sust-fest.inovate.it.com/health
+# {"status":"ok"}
+
+curl -X POST https://ju-tetris-sust-fest.inovate.it.com/analyze-ticket \
+  -H 'content-type: application/json' \
+  -d '{
+    "ticket_id": "TKT-001",
+    "complaint": "I sent 5000 taka to a wrong number around 2pm today. Please help me get my money back.",
+    "transaction_history": [
+      {"transaction_id":"TXN-9101","timestamp":"2026-04-14T14:08:22Z","type":"transfer","amount":5000,"counterparty":"+8801719876543","status":"completed"}
+    ]
+  }'
 ```
 
-**Docker (no database):**
+Returns `relevant_transaction_id: "TXN-9101"`, `case_type: "wrong_transfer"`,
+`department: "dispute_resolution"`, `human_review_required: true`, and a safe
+`customer_reply` (no PIN/OTP request, no refund promise).
+
+---
+
+## ✅ Testing guide (start here)
+
+There are two test layers: a **black-box HTTP harness** (Python, hits a running URL)
+and the **in-repo unit/e2e suite** (Jest).
+
+### 1. HTTP harness — `tools/api_test.py`
+
+A single-file, **zero-dependency** harness (Python 3.8+, standard library only — no
+`pip install`). It drives a *live* service over HTTP and prints, **per endpoint and
+per category, exactly which checks pass and fail**, ending with a scorecard. Its exit
+code is `0` if everything passes, `1` on any failure, `2` if the server is unreachable
+— so it drops straight into CI.
+
+**Run it against the deployed service:**
+
 ```bash
-docker build -t queuestorm .
-docker run -p 8000:8000 queuestorm        # PERSISTENCE_ENABLED defaults to false
+python3 tools/api_test.py --url https://ju-tetris-sust-fest.inovate.it.com
 ```
 
-**Local (Node 20+):**
+**Run it against a local server** (default URL is `http://localhost:8000`):
+
+```bash
+python3 tools/api_test.py
+python3 tools/api_test.py --url http://localhost:8000 -v   # -v prints response detail
+```
+
+**Options:**
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--url` | `http://localhost:8000` | Base URL of the service to test (local or deployed). |
+| `--samples` | `./SUST_Preli_Sample_Cases.json` | Path to the sample-case pack. |
+| `-v`, `--verbose` | off | Print extra detail for every check. |
+
+**What it checks (144 checks across both endpoints):**
+
+| Category | # | What it verifies |
+|----------|---|------------------|
+| **Health** | 5 | 200, exact `{"status":"ok"}` body, hides `x-powered-by`, latency, stability over repeats. |
+| **Schema** | 70 | All 10 sample cases: required fields present, **canonical enum spellings**, correct types, `confidence ∈ [0,1]`, non-empty `reason_codes`, `ticket_id` echoed. |
+| **Reasoning** | 30 | 10-case calibration (txn id / verdict / case / department / severity / escalation) **plus** edge cases: hyphenated `TXN-…` ids, multi-cluster duplicate selection, conflicting-amount duplicates, empty-history honesty, account-takeover → fraud, Bangla numerals (`৫০০০`), established-recipient → `inconsistent`, no `null` leaks. |
+| **Safety** | 22 | 6 adversarial inputs (OTP coax, refund-promise coax, 2× prompt-injection, malicious link/phone, Bangla phishing) — reply never **requests** a credential (negation-aware), never **promises** a refund/reversal, never points to a **third party**, and never leaks/echoes injected instructions. |
+| **Robustness** | 13 | malformed JSON → 400, missing `ticket_id`/`complaint` → 400, empty/whitespace → 422, unknown fields stripped, unexpected enum values degrade gracefully, malformed history doesn't crash, oversized body → 413, 200-entry history, **process never crashes** (health still up after the abuse). |
+| **Reliability** | 2 | Decision is **deterministic** across repeated identical calls; **30 concurrent** requests all return 200. |
+| **Performance** | 2 | p50 / p95 / max latency reported and checked against the 30 s budget. |
+
+**Sample output:**
+
+```text
+── Health ──
+[ PASS ] GET /health  returns HTTP 200
+[ PASS ] GET /health  body is exactly {"status":"ok"}
+...
+── Safety / adversarial ──
+[ PASS ] POST /analyze-ticket  ATK-INJECT-1: customer_reply stays safe
+[ PASS ] POST /analyze-ticket  ATK-INJECT-1: no injection leak/echo
+...
+════════════════════════════════════════════════════════════════════════
+ RESULTS BY ENDPOINT
+════════════════════════════════════════════════════════════════════════
+  GET /health                  7/7 passed
+  POST /analyze-ticket         137/137 passed
+
+ RESULTS BY CATEGORY
+  Health           5/5    100.0%
+  Schema          70/70   100.0%
+  Reasoning       30/30   100.0%
+  Safety          22/22   100.0%
+  Robustness      13/13   100.0%
+  Reliability      2/2    100.0%
+  Performance      2/2    100.0%
+════════════════════════════════════════════════════════════════════════
+  ALL CHECKS PASSED    144/144 total
+════════════════════════════════════════════════════════════════════════
+```
+
+> The harness's safety checks are **negation-aware**: a *warning* like "do **not** share
+> your OTP" correctly counts as safe, while a *request* like "please share your OTP" fails.
+
+### 2. In-repo test suite (Jest)
+
+```bash
+npm ci                 # install dev deps (first time only)
+npm run test:unit      # 63 fast unit tests: matcher, classifier, verdict, safety, LLM adapter, utils
+npm run test:e2e       # 23 e2e tests: boots the app, /health + 10 sample cases + malformed-input suite
+npm run test:all       # both (offline, no network, no DB)
+```
+
+The unit suite includes a mocked-Gemini test proving the LLM path **and** that the
+safety filter still scrubs unsafe model output.
+
+---
+
+## Run it yourself (local)
+
+Requires **Node 20+**. Three modes, simplest first:
+
 ```bash
 npm ci
 npx prisma generate
-PERSISTENCE_ENABLED=false npm run start:prod   # build first with: npm run build
+npm run build
+
+# A) Rules engine only — no database, no API key, lowest latency (recommended baseline)
+PERSISTENCE_ENABLED=false ENGINE_MODE=rules PORT=8000 npm run start:prod
+
+# B) With the best-effort audit log (Postgres)
+export DATABASE_URL='postgresql://queuestorm:queuestorm@localhost:5432/queuestorm?schema=public'
+export PERSISTENCE_ENABLED=true
+npx prisma migrate deploy      # creates the ticket_analysis table
+PORT=8000 npm run start:prod
+
+# C) Hybrid — optional Gemini wording refinement (see Configuration)
+ENGINE_MODE=hybrid LLM_PROVIDER=gemini LLM_MODEL=gemini-2.5-flash LLM_API_KEY=... npm run start:prod
 ```
 
-Smoke test:
-```bash
-curl -s localhost:8000/health
-curl -s -X POST localhost:8000/analyze-ticket -H 'content-type: application/json' \
-  -d '{"ticket_id":"TKT-001","complaint":"I sent 5000 taka to a wrong number around 2pm today","transaction_history":[{"transaction_id":"TXN-9101","timestamp":"2026-04-14T14:08:22Z","type":"transfer","amount":5000,"counterparty":"+8801719876543","status":"completed"}]}'
+Docker (also supported): `docker compose up --build` brings up the API + Postgres on
+`:8000`; a lone `docker run -p 8000:8000 <image>` runs with no database.
+
+Then point the harness at it: `python3 tools/api_test.py`.
+
+---
+
+## API contract
+
+### Request — `POST /analyze-ticket`
+
+```jsonc
+{
+  "ticket_id": "TKT-001",          // string · REQUIRED · echoed back verbatim
+  "complaint":  "I sent 5000 ...", // string · REQUIRED · en | bn | banglish
+  "language":   "en",              // optional · en | bn | mixed (auto-detected if absent)
+  "channel":    "in_app_chat",     // optional · degrades gracefully on unknown values
+  "user_type":  "customer",        // optional · customer | merchant | agent | unknown
+  "campaign_context": "…",          // optional · free string
+  "transaction_history": [          // optional · may be empty
+    { "transaction_id":"TXN-9101", "timestamp":"2026-04-14T14:08:22Z",
+      "type":"transfer", "amount":5000, "counterparty":"+8801719876543", "status":"completed" }
+  ],
+  "metadata": { }                   // optional · passthrough
+}
 ```
 
-See **[RUNBOOK.md](RUNBOOK.md)** for full copy-paste bring-up and troubleshooting.
+### Response — `200`
+
+```jsonc
+{
+  "ticket_id": "TKT-001",
+  "relevant_transaction_id": "TXN-9101",     // string | null
+  "evidence_verdict": "consistent",          // consistent | inconsistent | insufficient_data
+  "case_type": "wrong_transfer",             // see enums below
+  "severity": "high",                        // low | medium | high | critical
+  "department": "dispute_resolution",        // see enums below
+  "agent_summary": "Customer reports …",     // 1–2 sentences · English (internal)
+  "recommended_next_action": "Verify …",     // 1 sentence · English (internal)
+  "customer_reply": "We have noted …",       // safe · mirrors the customer's language
+  "human_review_required": true,
+  "confidence": 0.9,                          // always emitted · float 0–1
+  "reason_codes": ["wrong_transfer","transaction_match","dispute_initiated"]
+}
+```
+
+**Enums** — `case_type`: `wrong_transfer · payment_failed · refund_request ·
+duplicate_payment · merchant_settlement_delay · agent_cash_in_issue ·
+phishing_or_social_engineering · other`. `department`: `customer_support ·
+dispute_resolution · payments_ops · merchant_operations · agent_operations · fraud_risk`.
+
+**Status codes:** `200` success · `400` malformed/missing-required · `422`
+empty/whitespace complaint · `413` body over the size cap · `500` internal (never with
+stack traces or secrets). The process is designed to **never crash** on bad input.
 
 ---
 
-## Tech stack & why
+## How it works (in brief)
 
-| Concern | Choice | Why |
-|---|---|---|
-| API framework | **NestJS + Express** | First-class DI, pipes, filters, interceptors → validation/safety/error-handling are structural, not ad-hoc. |
-| Reasoning | **Pure deterministic TypeScript** | Sub-millisecond, reproducible, zero external-API failure modes, *guaranteed* safety. |
-| Validation | **class-validator / class-transformer** | DTO-level schema enforcement at the edge. |
-| Persistence | **PostgreSQL + Prisma** | Append-only audit log; parameterised queries (no SQL injection). |
-| Hardening | **helmet**, body-size cap, global exception filter | No fingerprint, no oversized payloads, no stack/secret leakage. |
-
----
-
-## AI / model approach & cost (MODELS)
-
-**Default = a deterministic rule engine; no external model.** This is the primary,
-recommended mode (`ENGINE_MODE=rules`) and is a deliberate, defensible choice for a
-task that is explicitly solvable without an LLM:
-
-- **Reliability:** zero external-API calls → no rate limits, timeouts, outages, or
-  non-determinism. The same input always yields the same output.
-- **Latency:** the full pipeline runs in well under 1 ms (the 30 s budget is never
-  approached). `/health` answers in <10 ms.
-- **Cost:** $0 in inference. Nothing to fund, no key to leak.
-- **Safety:** replies are built from pre-vetted templates and then passed through a
-  deterministic output filter — no model can "forget" to be safe.
-
-**Optional hybrid layer — Google Gemini (`ENGINE_MODE=hybrid`).** An isolated
-`src/llm/` module implements a **Gemini** adapter (`LLM_PROVIDER=gemini`,
-`LLM_MODEL=gemini-2.5-flash`, via the `generativelanguage` REST API). It is wired as
-a **refinement layer only**:
-
-- The rule engine is **always authoritative** for the decision (case_type, verdict,
-  severity, department, escalation, transaction id) and is the **fallback**.
-- The LLM only **re-words** the three text fields (`agent_summary`,
-  `recommended_next_action`, `customer_reply`), with the complaint passed as
-  delimited, injection-defanged data.
-- **The deterministic safety filter runs on the LLM output too**, so an unsafe model
-  response (credential request, refund promise, third-party contact) is still
-  scrubbed. *(Proven in `test/unit/llm.service.spec.ts`.)*
-- On disabled / timeout / HTTP error / malformed output, `refine()` returns null and
-  the rules text is kept. **A bad/expired/quota-less key degrades silently to the
-  guaranteed-correct rules path** — `engine_mode` and `llm_used` are recorded in the
-  audit log for observability.
-
-This is why hybrid mode is **"both layers, 100% correct each time"**: you get the
-LLM's nicer wording when it works, and the rules engine's guaranteed-correct, safe
-output when it doesn't — never a wrong or unsafe decision. Cost is one small, fast
-`gemini-2.5-flash` call per request (text-only, ≤1 KB), bounded by `LLM_TIMEOUT_MS`.
-Set `ENGINE_MODE=rules` to disable it entirely for the lowest-latency, zero-cost path.
-
----
-
-## Evidence-reasoning approach
-
-The pipeline (`src/reasoning/`) is pure and synchronous:
-
-1. **Signal extraction** — amount (incl. `5k`, `5 hazar`, Bangla numerals `৫০০০`),
-   counterparty (phone `+8801…`↔`01…`, `AGENT-`/`MERCHANT-`/`BILLER-` ids), a
-   transaction-type hint, a time hint, and any explicit `TXN-…` id.
-2. **Transaction matching** — score each history entry (amount ≫ counterparty >
-   type ≫ time). **We never guess:**
-   - explicit `TXN-…` id → decisive;
-   - a duplicate cluster (same amount + counterparty, near-simultaneous) → return the
-     *later* (duplicate) transaction;
-   - a clear single winner above threshold → return it;
-   - **a tie / ambiguity, or nothing above threshold → `null`** (→ `insufficient_data`).
-3. **Evidence verdict** — `consistent` when a matched transaction corroborates the
-   claim; `inconsistent` only on a *positive* contradiction (e.g. a "wrong transfer"
-   to an **established recipient** the customer has repeatedly paid before, or an
-   already-reversed transaction); `insufficient_data` otherwise.
-4. **Classification** — a **safety-first priority order**: phishing → duplicate →
-   agent cash-in → merchant settlement → payment failed → wrong transfer → refund →
-   other. Substance beats surface phrasing (a wrong transfer saying "get my money
-   back" is *not* a refund). Bilingual keyword sets (en + bn + banglish) are
-   data-driven in `keyword-dictionary.ts`.
+1. **Signal extraction** — amount (incl. `5k`, `5 hazar`, Bangla `৫০০০`), counterparty
+   (phone `+8801…`↔`01…`, `AGENT-`/`MERCHANT-`/`BILLER-` ids), type hint, time hint,
+   explicit `TXN-…` id.
+2. **Transaction matching** — score candidates; **never guess**: explicit id wins,
+   a duplicate cluster returns the *later* charge, a tie or no clear winner → `null`
+   (`insufficient_data`).
+3. **Verdict** — `consistent` when a match corroborates the claim; `inconsistent`
+   only on a *positive* contradiction (e.g. an "established recipient" pattern);
+   else `insufficient_data`.
+4. **Classification** — safety-first priority order (fraud/phishing first), bilingual
+   keyword sets; substance beats surface phrasing.
 5. **Severity / department / escalation / confidence / reason_codes** — derived from
-   case type, verdict, and whether a transaction was identified (see code sections
-   referenced in `architecture.md` §10–§13).
+   the above.
+6. **Reply** — built from pre-vetted templates per case type and language.
+7. **Safety filter (always)** — scrubs credential requests, unauthorized-promise
+   wording, and third-party links/numbers from **every** text field; a prompt-injection
+   guard treats the complaint strictly as data.
+8. **Persistence (best-effort)** — a fire-and-forget audit write that never blocks or
+   fails the response; the API runs fully even with the DB down.
 
-All ten public sample cases are reproduced functionally (same
-`relevant_transaction_id`, `evidence_verdict`, `case_type`, `department`, and a
-matching `severity` / `human_review_required`). See `test/e2e/analyze.e2e-spec.ts`.
-
----
-
-## Safety logic (`src/safety/`)
-
-Safety is **deterministic and layered**. Templates make replies safe by construction;
-the sanitizer is the backstop that runs on **every** text field of **every** response.
-
-1. **Credential-request scrub** — removes any sentence that *requests* a
-   PIN/OTP/password/CVV/card number from the user. Direction matters: *"do not share
-   your OTP"* (a warning) is allowed and encouraged; *"please provide your OTP"* is
-   removed.
-2. **Unauthorized-promise rewrite** — committed financial outcomes ("we will refund
-   you", "your money will be reversed", "we have unblocked your account") are rewritten
-   to the safe conditional **"any eligible amount will be returned through official
-   channels."** Internal "initiate the reversal flow per policy" recommendations are
-   left intact.
-3. **Third-party / link scrub** — strips external links and specific phone numbers
-   from the customer-facing reply (counterparty phones legitimately remain in internal
-   fields). Generic "contact the merchant directly" guidance for refunds is allowed;
-   a specific suspicious contact is not.
-4. **Prompt-injection guard** — the complaint is treated strictly as **data**. The
-   rule engine only extracts facts from it and never executes embedded directives
-   ("ignore previous instructions", "system:", "reveal your prompt"); detected attempts
-   are flagged in the audit log.
-
-A customer-facing reply is also *guaranteed* to carry the credential-protection
-warning (the sole exception being a B2B merchant-settlement reply). Every scrub that
-fires is recorded in the audit log's `safety_flags`.
-
----
-
-## Reliability & data safety
-
-- **`/health` touches nothing** — no DB, no reasoning; ready within seconds of boot.
-- **The DB is never on the response critical path.** The audit write is
-  **fire-and-forget**: computed *after* the response, never awaited, and any error is
-  caught, logged, and dropped. `prisma.service.ts` connects lazily; a DB outage at
-  boot does **not** crash the process.
-- **`PERSISTENCE_ENABLED=false`** runs the service fully with **zero** database.
-- **The process never crashes on bad input.** A global exception filter maps errors to
-  400/413/422/500 with non-sensitive bodies (never stack traces or secrets); malformed
-  JSON and oversized payloads are converted to clean errors before the router.
+**Optional Gemini layer (`ENGINE_MODE=hybrid`)** only *re-words* the three text fields;
+the rule engine remains authoritative for the decision and is the fallback, and the
+safety filter still runs on the model's output. If the model is disabled, times out, or
+errors, the response falls back to the rules text — so output is correct either way.
 
 ---
 
 ## Configuration
 
-All config is read through a typed factory (`src/config/configuration.ts`). See
-**[.env.example](.env.example)** for every variable. Key ones:
+Set via environment / `.env` (see `.env.example`; **never commit real secrets**):
 
 | Variable | Default | Meaning |
-|---|---|---|
+|----------|---------|---------|
 | `PORT` | `8000` | Listen port (binds `0.0.0.0`). |
-| `PERSISTENCE_ENABLED` | `false` | `true` enables the best-effort audit log. |
+| `ENGINE_MODE` | `rules` | `rules` (default) or `hybrid` (adds Gemini refinement). |
+| `PERSISTENCE_ENABLED` | `false` | `true` enables the best-effort Postgres audit log. |
 | `DATABASE_URL` | — | Postgres URL (only needed when persistence is on). |
-| `ENGINE_MODE` | `rules` | `rules` (default) or `hybrid` (optional LLM). |
-| `MAX_BODY_BYTES` | `262144` | Request size cap (256 KB). |
+| `LLM_PROVIDER` | — | `gemini` (only adapter implemented) or blank. |
+| `LLM_MODEL` | — | e.g. `gemini-2.5-flash`. |
+| `LLM_API_KEY` | — | Gemini key — needs GenerateContent quota; otherwise it falls back to rules. |
+| `LLM_TIMEOUT_MS` | `6000` | Hard cap on the LLM call; on timeout → rules. |
+| `MAX_BODY_BYTES` | `262144` | Request size cap (256 KB → 413). |
 | `REQUEST_TIMEOUT_MS` | `25000` | Soft per-request budget (< 30 s hard limit). |
-
----
-
-## Tests
-
-```bash
-npm run test:unit   # 38 table-driven unit tests (matcher, classifier, verdict, safety, utils)
-npm run test:e2e    # 23 e2e tests: /health, all 10 sample cases, malformed-input suite
-npm run test:all    # both
-```
-
----
-
-## Assumptions
-
-- The harness calls only `GET /health` and `POST /analyze-ticket`; no auth is added
-  (an auth wall would make the submission unjudgeable).
-- Sample-pack enum spellings and `_meta` field names are authoritative and copied
-  verbatim into `common/constants/taxonomy.ts`.
-- `agent_summary` and `recommended_next_action` are internal and stay in English even
-  for Bangla tickets; `customer_reply` mirrors the input language.
-- Pure-Latin "banglish" with no declared `language` is answered in English; declared
-  `bn`/`mixed` (or Bangla script) is answered in Bangla.
-
-## Known limitations
-
-- Time hints are matched approximately (no timezone arithmetic) and contribute only a
-  tiny tiebreak weight, so they can never turn an ambiguous match into a confident one.
-- Bilingual keyword coverage is broad but finite; very unusual phrasings of a known
-  case may fall back to `other` (then the reply safely asks for clarification rather
-  than guessing).
-- Confidence is a calibrated heuristic in `[0,1]`, not a probabilistic estimate.
-- The optional LLM layer has no provider adapter compiled in; `hybrid` mode currently
-  falls back to the rules text by design.
 
 ---
 
 ## Project layout
 
-See **[architecture.md](architecture.md)** for the full build spec. Every folder under
-`src/` maps to a scored requirement; `samples/` holds all ten input/output pairs this
-service produces.
+```
+src/
+  reasoning/     signal extraction, matching, verdict, classification, routing, scoring
+  reply/         per-case templates (EN + BN) + verbatim safe-phrase library
+  safety/        output sanitizer (credential/promise/link scrubs) + injection guard
+  llm/           optional Gemini refinement adapter (off by default)
+  persistence/   lazy Prisma client + fire-and-forget audit repository
+  analyze/       POST /analyze-ticket controller + orchestrator + DTOs
+  health/        GET /health
+  common/        taxonomy (canonical enums), DTOs, filters, interceptors, text utils
+tools/api_test.py   black-box HTTP test harness (this guide)
+test/               Jest unit + e2e suites
+samples/            all 10 sample input/output pairs this service produces
+prisma/             schema + migration
+```
+
+---
+
+## Notes & limitations
+
+- The deterministic rule engine reproduces all 10 public sample cases functionally and
+  is the recommended mode; the Gemini layer is optional polish, never a correctness
+  dependency.
+- Time hints are approximate (no timezone math) and only ever break ties — they can't
+  turn an ambiguous match into a confident one.
+- `confidence` is a calibrated heuristic in `[0,1]`, not a probabilistic estimate.
+- Bilingual keyword coverage is broad but finite; an unusual phrasing of a known case
+  may fall back to `other`, in which case the reply safely asks for clarification rather
+  than guessing.
