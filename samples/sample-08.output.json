@@ -1,0 +1,17 @@
+{
+  "ticket_id": "TKT-008",
+  "relevant_transaction_id": null,
+  "evidence_verdict": "insufficient_data",
+  "case_type": "wrong_transfer",
+  "severity": "medium",
+  "department": "dispute_resolution",
+  "agent_summary": "Customer reports a transfer of 1000 BDT that the intended recipient did not receive, but multiple transactions plausibly match; the specific transaction cannot be determined without more detail.",
+  "recommended_next_action": "Ask the customer for the recipient's number to identify the correct transaction; do not initiate a dispute until the transaction is confirmed.",
+  "customer_reply": "Thank you for reaching out. We see multiple transactions of 1000 BDT that could match. Could you share the recipient's number so we can identify the right transaction? Please do not share your PIN or OTP with anyone.",
+  "human_review_required": false,
+  "confidence": 0.65,
+  "reason_codes": [
+    "ambiguous_match",
+    "needs_clarification"
+  ]
+}

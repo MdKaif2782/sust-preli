@@ -1,0 +1,18 @@
+{
+  "ticket_id": "TKT-009",
+  "relevant_transaction_id": "TXN-9901",
+  "evidence_verdict": "consistent",
+  "case_type": "merchant_settlement_delay",
+  "severity": "medium",
+  "department": "merchant_operations",
+  "agent_summary": "Merchant reports a 15000 BDT settlement (TXN-9901) is delayed beyond the expected window. Settlement status is pending.",
+  "recommended_next_action": "Route to merchant operations to verify the settlement batch status and communicate a revised ETA to the merchant if it is delayed.",
+  "customer_reply": "We have noted your concern about settlement TXN-9901. Our merchant operations team will check the batch status and update you on the expected settlement time through official support channels.",
+  "human_review_required": false,
+  "confidence": 0.9,
+  "reason_codes": [
+    "merchant_settlement",
+    "delay",
+    "pending"
+  ]
+}

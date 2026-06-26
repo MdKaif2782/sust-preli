@@ -1,0 +1,51 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Append-only audit log of every analyzed ticket and the decision returned.
+/// Written best-effort; never blocks or fails the HTTP response.
+model TicketAnalysis {
+  id                    String   @id @default(uuid())
+
+  // ── request snapshot (synthetic data only) ──
+  ticketId              String   @map("ticket_id")
+  complaint             String
+  language              String?
+  channel               String?
+  userType              String?  @map("user_type")
+  campaignContext       String?  @map("campaign_context")
+  transactionHistory    Json     @map("transaction_history")
+  metadata              Json?
+
+  // ── decision (mirrors the response) ──
+  relevantTransactionId String?  @map("relevant_transaction_id")
+  evidenceVerdict       String   @map("evidence_verdict")
+  caseType              String   @map("case_type")
+  severity              String
+  department            String
+  agentSummary          String   @map("agent_summary")
+  recommendedNextAction String   @map("recommended_next_action")
+  customerReply         String   @map("customer_reply")
+  humanReviewRequired   Boolean  @map("human_review_required")
+  confidence            Float?
+  reasonCodes           String[] @map("reason_codes")
+
+  // ── observability / safety audit ──
+  safetyFlags           Json?    @map("safety_flags")
+  engineMode            String   @default("rules") @map("engine_mode")
+  llmUsed               Boolean  @default(false) @map("llm_used")
+  processingMs          Int?     @map("processing_ms")
+  schemaVersion         String   @default("1.0") @map("schema_version")
+
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  @@index([ticketId])
+  @@index([createdAt])
+  @@index([caseType])
+  @@map("ticket_analysis")
+}

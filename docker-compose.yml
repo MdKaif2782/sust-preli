@@ -1,0 +1,34 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      PORT: 8000
+      NODE_ENV: production
+      PERSISTENCE_ENABLED: "true"
+      DATABASE_URL: postgresql://queuestorm:queuestorm@db:5432/queuestorm?schema=public
+      ENGINE_MODE: rules
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: queuestorm
+      POSTGRES_PASSWORD: queuestorm
+      POSTGRES_DB: queuestorm
+    ports:
+      - "5432:5432"
+    volumes:
+      - queuestorm_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U queuestorm -d queuestorm"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  queuestorm_pgdata:

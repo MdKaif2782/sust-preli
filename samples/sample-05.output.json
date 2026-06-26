@@ -1,0 +1,18 @@
+{
+  "ticket_id": "TKT-005",
+  "relevant_transaction_id": null,
+  "evidence_verdict": "insufficient_data",
+  "case_type": "phishing_or_social_engineering",
+  "severity": "critical",
+  "department": "fraud_risk",
+  "agent_summary": "Customer reports an unsolicited contact claiming to be from the company and requesting credentials (e. g. OTP/PIN). Likely a social engineering attempt; no transaction to verify.",
+  "recommended_next_action": "Escalate to the fraud risk team immediately, confirm to the customer that the company never asks for OTP, and log the reported contact for fraud pattern analysis.",
+  "customer_reply": "Thank you for reaching out before sharing any information. We never ask for your PIN, OTP, or password under any circumstances. Please do not share these with anyone, even if they claim to be from us. Our fraud team has been notified of this incident.",
+  "human_review_required": true,
+  "confidence": 0.95,
+  "reason_codes": [
+    "phishing",
+    "credential_protection",
+    "critical_escalation"
+  ]
+}
